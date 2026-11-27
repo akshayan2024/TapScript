@@ -24,3 +24,7 @@ Transcripts are only requested from YouTube. The extension has no server, no ana
 ## If it stops working
 
 YouTube changes these internals without notice. The most likely things to need updating are at the top of `content.js` (page selectors) and in `fetchFromCaptionTrack` (the `clientVersion` value).
+
+## License
+
+[MIT](LICENSE)
