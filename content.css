@@ -1,0 +1,57 @@
+#youscript-copy-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  margin-left: 8px;
+  padding: 0 16px 0 12px;
+  border: 0;
+  border-radius: 20px;
+  background: rgba(0, 0, 0, 0.05);
+  color: #0f0f0f;
+  font: 500 14px/40px Roboto, Arial, sans-serif;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#youscript-copy-button:hover {
+  background: rgba(0, 0, 0, 0.1);
+}
+
+#youscript-copy-button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+#youscript-copy-button svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+}
+
+html[dark] #youscript-copy-button {
+  background: rgba(255, 255, 255, 0.1);
+  color: #f1f1f1;
+}
+
+html[dark] #youscript-copy-button:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+#youscript-copy-button.youscript-floating,
+html[dark] #youscript-copy-button.youscript-floating {
+  position: fixed;
+  z-index: 2300;
+  top: 72px;
+  right: 24px;
+  margin: 0;
+  background: #272727;
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+#youscript-copy-button.youscript-floating:hover,
+html[dark] #youscript-copy-button.youscript-floating:hover {
+  background: #3f3f3f;
+}

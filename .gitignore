@@ -1,0 +1,7 @@
+.DS_Store
+
+# Build output for the Chrome Web Store upload
+store/*.zip
+
+# Placeholder screenshots that show other people's videos
+store/screenshots/
