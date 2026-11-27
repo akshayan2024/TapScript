@@ -1,6 +1,12 @@
 # YouScript
 
+<p align="center">
+  <img src="docs/images/banner.png" alt="YouScript: YouTube transcripts, one click" width="440">
+</p>
+
 A Chrome extension that adds a **Copy transcript** button to YouTube videos. Click it and the video's full transcript is on your clipboard as plain text, one caption per line.
+
+![The Copy transcript button below a YouTube video](docs/images/screenshot.png)
 
 - On regular videos, the button sits next to Like and Share.
 - On Shorts, it floats at the top right of the page.
