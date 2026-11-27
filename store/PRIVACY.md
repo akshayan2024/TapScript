@@ -1,6 +1,6 @@
 # YouScript privacy policy
 
-Last updated: {{date you publish}}
+Last updated: November 27, 2026
 
 YouScript is a Chrome extension that copies the transcript of a YouTube video to your clipboard.
 
