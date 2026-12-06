@@ -1,4 +1,5 @@
 (() => {
+  const analytics = globalThis.YouScriptAnalytics;
   const BUTTON_ID = 'youscript-copy-button';
   const LABEL_IDLE = 'Copy transcript';
   const WATCH_ANCHOR = 'ytd-watch-metadata #top-level-buttons-computed';
@@ -45,15 +46,22 @@
         context: { client: { clientName: 'ANDROID', clientVersion: '20.10.38', hl: 'en' } },
       }),
     });
-    if (!response.ok) return null;
+    if (!response.ok) return { status: 'error', text: null };
 
     const player = await response.json();
     const track = pickTrack(player?.captions?.playerCaptionsTracklistRenderer);
-    if (!track) return null;
+    if (!track) {
+      const playability = player?.playabilityStatus?.status;
+      if (playability && playability !== 'OK') {
+        return { status: 'error', text: null };
+      }
+      return { status: 'unavailable', text: null };
+    }
 
     const captions = await fetch(`${track.baseUrl}&fmt=srv3`, { credentials: 'omit' });
-    if (!captions.ok) return null;
-    return parseCaptions(await captions.text());
+    if (!captions.ok) return { status: 'error', text: null };
+    const text = parseCaptions(await captions.text());
+    return text ? { status: 'ok', text } : { status: 'unavailable', text: null };
   }
 
   // Prefer captions in the language being spoken over translations. A single
@@ -86,7 +94,7 @@
   // the signed-out Android request can't see, such as age-restricted ones.
   async function fetchFromPanel() {
     const openButton = document.querySelector(TRANSCRIPT_BUTTON);
-    if (!openButton) return null;
+    if (!openButton) return { status: 'no_button', text: null };
 
     const alreadyOpen = expandedPanels();
     if (!alreadyOpen.some((panel) => panel.querySelector(PANEL_SEGMENT))) openButton.click();
@@ -98,7 +106,8 @@
     for (const panel of expandedPanels()) {
       if (!alreadyOpen.includes(panel)) panel.querySelector('#visibility-button button')?.click();
     }
-    return text;
+    if (!segments) return { status: 'timeout', text: null };
+    return text ? { status: 'ok', text } : { status: 'empty', text: null };
   }
 
   function expandedPanels() {
@@ -132,19 +141,45 @@
   }
 
   async function getTranscript(videoId) {
-    if (cached.videoId === videoId) return cached.text;
-
-    let text = await fetchFromPanel();
-    if (!text && currentVideoId() === videoId) {
-      try {
-        text = await fetchFromCaptionTrack(videoId);
-      } catch (error) {
-        console.debug('[YouScript] Caption track request failed', error);
-      }
+    if (cached.videoId === videoId) {
+      return { outcome: 'transcript_opened', text: cached.text };
     }
 
-    if (text) cached = { videoId, text };
-    return text;
+    let panel;
+    try {
+      panel = await fetchFromPanel();
+    } catch (error) {
+      console.debug('[TapScript] Transcript panel read failed', error);
+      panel = { status: 'error', text: null };
+    }
+
+    if (panel.status === 'ok') {
+      cached = { videoId, text: panel.text };
+      return { outcome: 'transcript_opened', text: panel.text };
+    }
+
+    if (currentVideoId() !== videoId) {
+      return { outcome: null, text: null };
+    }
+
+    let caption;
+    try {
+      caption = await fetchFromCaptionTrack(videoId);
+    } catch (error) {
+      console.debug('[TapScript] Caption track request failed', error);
+      caption = { status: 'error', text: null };
+    }
+
+    if (caption.status === 'ok') {
+      cached = { videoId, text: caption.text };
+      return { outcome: 'transcript_opened', text: caption.text };
+    }
+
+    if (caption.status === 'unavailable' && panel.status !== 'timeout' && panel.status !== 'error') {
+      return { outcome: 'transcript_unavailable', text: null };
+    }
+
+    return { outcome: 'extension_error', text: null };
   }
 
   // ---- Clipboard ----
@@ -181,22 +216,33 @@
     if (busy || !videoId) return;
     busy = true;
     setLabel('Copying…');
+    void analytics?.sendEvent('button_clicked');
 
     try {
-      const text = await getTranscript(videoId);
+      const { outcome, text } = await getTranscript(videoId);
       if (currentVideoId() !== videoId) {
         setLabel(LABEL_IDLE);
       } else if (!text) {
-        setLabel('No transcript available', true);
-      } else if (await copyToClipboard(text)) {
-        setLabel('Copied!', true);
+        if (outcome === 'transcript_unavailable') {
+          void analytics?.sendEvent('transcript_unavailable');
+          setLabel('No transcript available', true);
+        } else {
+          void analytics?.sendEvent('extension_error');
+          setLabel('Copy failed', true);
+        }
       } else {
-        // A slow fetch can outlast the click's clipboard permission. The text is
-        // cached now, so a second click copies it straight away.
-        setLabel('Click again to copy');
+        void analytics?.recordTranscriptOpened();
+        if (await copyToClipboard(text)) {
+          setLabel('Copied!', true);
+        } else {
+          // A slow fetch can outlast the click's clipboard permission. The text is
+          // cached now, so a second click copies it straight away.
+          setLabel('Click again to copy');
+        }
       }
     } catch (error) {
-      console.error('[YouScript]', error);
+      console.error('[TapScript]', error);
+      void analytics?.sendEvent('extension_error');
       setLabel('Copy failed', true);
     } finally {
       busy = false;

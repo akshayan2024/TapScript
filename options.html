@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TapScript Settings</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <main class="container">
+      <h1>TapScript</h1>
+      <section class="setting">
+        <label class="toggle-row" for="analytics-toggle">
+          <input id="analytics-toggle" type="checkbox" />
+          <span class="toggle-label">Share usage statistics</span>
+        </label>
+        <p class="description">
+          Share counts of button clicks, whether transcripts open, and whether you use the button again on another day. We don’t send video titles, links, or transcript text.
+        </p>
+        <p id="status" class="status" aria-live="polite"></p>
+      </section>
+    </main>
+    <script src="analytics.js"></script>
+    <script src="options.js"></script>
+  </body>
+</html>

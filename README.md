@@ -1,7 +1,7 @@
-# YouScript
+# TapScript
 
 <p align="center">
-  <img src="docs/images/banner.png" alt="YouScript: YouTube transcripts, one click" width="440">
+  <img src="docs/images/banner.png" alt="TapScript: YouTube transcripts, one click" width="440">
 </p>
 
 A Chrome extension that adds a **Copy transcript** button to YouTube videos. Click it and the video's full transcript is on your clipboard as plain text, one caption per line.
@@ -25,7 +25,7 @@ A Chrome extension that adds a **Copy transcript** button to YouTube videos. Cli
 
 Videos with no captions show "No transcript available", and your clipboard is left alone. If fetching takes too long for Chrome to allow a clipboard write from your click, the button says "Click again to copy", and a second click copies straight away.
 
-Transcripts are only requested from YouTube. The extension has no server, no analytics, and no special permissions.
+Transcripts are only requested from YouTube. Optional usage statistics are **off by default** and can be toggled in the extension's options page (**Share usage statistics**). When enabled (and configured with a live HTTPS endpoint), TapScript sends only five fixed event names and the extension version—never video titles, URLs, IDs, or transcript text.
 
 ## If it stops working
 

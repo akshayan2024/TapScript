@@ -5,3 +5,6 @@ store/*.zip
 
 # Placeholder screenshots that show other people's videos
 store/screenshots/
+
+# Local analytics receiver (not committed)
+analytics-server/
