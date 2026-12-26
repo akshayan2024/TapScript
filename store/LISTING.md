@@ -1,6 +1,6 @@
 # Chrome Web Store listing
 
-Paste these into the developer dashboard. The upload file is `tapscript-1.1.0.zip`, and the images are in `screenshots/`.
+Paste these into the developer dashboard. The upload file is `tapscript-1.1.1.zip`, and the images are in `screenshots/`.
 
 ## Store listing tab
 

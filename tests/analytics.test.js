@@ -93,10 +93,14 @@ function createContentScriptHarness({
   pageFetch,
   panelMode = 'open',
   videoId = 'abc12345',
+  // The video the watch page shows, and whether that page is hidden (as on Shorts).
+  pageVideoId = videoId,
+  pageHidden = false,
   pathname = '/watch',
   clipboardWrite = async () => {},
 } = {}) {
   const listeners = new Map();
+  const windowListeners = new Map();
   let buttonEl = null;
   let clipboardText = null;
   const anchorEl = {
@@ -136,6 +140,12 @@ function createContentScriptHarness({
     querySelector() {
       return { textContent: 'Hello from transcript' };
     },
+  };
+
+  const watchPage = {
+    getAttribute: (name) => (name === 'video-id' ? pageVideoId : null),
+    querySelector: (selector) => documentMock.querySelector(selector),
+    querySelectorAll: (selector) => documentMock.querySelectorAll(selector),
   };
 
   const makeElement = (tag) => ({
@@ -179,6 +189,7 @@ function createContentScriptHarness({
       return buttonEl && buttonEl.id === id ? buttonEl : null;
     },
     querySelector(selector) {
+      if (selector === 'ytd-watch-flexy:not([hidden])') return pageHidden ? null : watchPage;
       if (selector === 'ytd-watch-metadata #top-level-buttons-computed') return anchorEl;
       if (selector === 'ytd-video-description-transcript-section-renderer button') {
         return panelMode === 'no_button' ? null : openBtn;
@@ -238,7 +249,7 @@ function createContentScriptHarness({
     clearInterval: () => {},
     location: locationObj,
     document: documentMock,
-    window: { addEventListener() {} },
+    window: { addEventListener: (type, fn) => windowListeners.set(type, fn) },
     navigator: {
       userActivation: { isActive: true },
       clipboard: {
@@ -285,6 +296,12 @@ function createContentScriptHarness({
     setLocation(newPathname, newSearch = '') {
       locationObj.pathname = newPathname;
       locationObj.search = newSearch;
+    },
+    setPageVideoId(id) {
+      pageVideoId = id;
+    },
+    fireWindowEvent(type) {
+      windowListeners.get(type)?.();
     },
   };
 }
@@ -736,4 +753,163 @@ test('12. used_again is not sent twice while the first request is in flight', as
   assert.equal(second.usedAgainSent, false);
   assert.equal((await first).usedAgainSent, true);
   assert.equal(usedAgainRequests, 1);
+});
+
+// Answers YouTube's player and caption requests with text naming the video asked for.
+function captionFetch({ returnedId, xml } = {}) {
+  return async (url, init) => {
+    if (url.startsWith('/youtubei/')) {
+      const { videoId } = JSON.parse(init.body);
+      return {
+        ok: true,
+        json: async () => ({
+          playabilityStatus: { status: 'OK' },
+          videoDetails: { videoId: returnedId ?? videoId },
+          captions: {
+            playerCaptionsTracklistRenderer: {
+              captionTracks: [{ baseUrl: `https://captions.test/?v=${videoId}`, languageCode: 'en' }],
+            },
+          },
+        }),
+      };
+    }
+    const id = new URL(url).searchParams.get('v');
+    return { ok: true, text: async () => xml ?? `<body><p>Captions for ${id}</p></body>` };
+  };
+}
+
+test('13. Shorts never copies the transcript of the hidden, previously watched video', async () => {
+  const harness = createContentScriptHarness({
+    storage: createMockStorage(),
+    pathname: '/shorts/short123',
+    pageVideoId: 'watched1',
+    pageHidden: true,
+    pageFetch: captionFetch(),
+  });
+  await harness.click();
+  assert.equal(harness.getClipboard(), 'Captions for short123');
+});
+
+test('14. A click before YouTube swaps the page copies the new video, not the old one', async () => {
+  const harness = createContentScriptHarness({
+    storage: createMockStorage(),
+    videoId: 'newvideo',
+    pageVideoId: 'oldvideo',
+    pageFetch: captionFetch(),
+  });
+  await harness.click();
+  assert.equal(harness.getClipboard(), 'Captions for newvideo');
+});
+
+test('15. A panel read interrupted by navigation is neither copied nor cached', async () => {
+  const harness = createContentScriptHarness({
+    storage: createMockStorage(),
+    videoId: 'videoA',
+    pageFetch: captionFetch(),
+  });
+  const click = harness.click();
+  harness.setLocation('/watch', '?v=videoB');
+  harness.fireWindowEvent('yt-navigate-start');
+  harness.setPageVideoId('videoB');
+  await click;
+  assert.equal(harness.getClipboard(), null);
+
+  // Back on A, with the panel not yet showing it: a bad cache entry would surface here.
+  harness.setLocation('/watch', '?v=videoA');
+  await harness.click();
+  assert.equal(harness.getClipboard(), 'Captions for videoA');
+});
+
+test('16. Captions for a different video, or an empty caption file, are reported as failures', async () => {
+  for (const reply of [{ returnedId: 'someoneElse' }, { xml: '' }]) {
+    const harness = createContentScriptHarness({
+      storage: createMockStorage(),
+      panelMode: 'no_button',
+      pageFetch: captionFetch(reply),
+    });
+    await harness.click();
+    assert.equal(harness.getClipboard(), null);
+    assert.equal(harness.getLabel(), 'Copy failed');
+  }
+});
+
+test('17. Opting out while a first use is being recorded leaves no date behind', async () => {
+  const storage = createMockStorage({ analyticsEnabled: true });
+  const originalSet = storage.set;
+  storage.set = async (values) => {
+    if ('analyticsFirstSuccessDate' in values) {
+      storage.set = originalSet;
+      await analytics.setOptIn(false, { storage });
+    }
+    return originalSet(values);
+  };
+  await analytics.recordTranscriptOpened({ storage });
+  assert.equal(storage._store.get('analyticsEnabled'), false);
+  assert.equal(storage._store.has('analyticsFirstSuccessDate'), false);
+});
+
+test('18. Opting in clears history left by an interrupted opt-out', async () => {
+  const storage = createMockStorage({
+    analyticsEnabled: false,
+    analyticsFirstSuccessDate: '2026-12-01',
+    analyticsUsedAgainSent: true,
+  });
+  await analytics.setOptIn(true, { storage });
+  assert.deepEqual([...storage._store], [['analyticsEnabled', true]]);
+});
+
+test('19. Options page shows the stored choice when saving fails', async () => {
+  let onChange;
+  const toggle = { checked: false, disabled: false, addEventListener: (_type, fn) => { onChange = fn; } };
+  const status = { textContent: '' };
+  const sandbox = {
+    setTimeout: () => 0,
+    clearTimeout,
+    document: { getElementById: (id) => (id === 'status' ? status : toggle) },
+    TapScriptAnalytics: {
+      ...analytics,
+      isOptedIn: async () => true,
+      setOptIn: async () => { throw new Error('storage failure'); },
+    },
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'options.js'), 'utf8'), sandbox);
+
+  toggle.checked = false;
+  await onChange();
+  assert.equal(toggle.checked, true);
+  assert.equal(toggle.disabled, false);
+  assert.match(status.textContent, /Couldn’t save/);
+});
+
+test('20. Receiver never overwrites a damaged counts file or keeps an event it failed to save', {
+  skip: HAS_RECEIVER ? false : 'analytics-server/ is not in this checkout',
+}, async () => {
+  const { createServer } = require(RECEIVER_PATH);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tapscript-test-'));
+  try {
+    const damaged = path.join(tmpDir, 'damaged.json');
+    fs.writeFileSync(damaged, '{"2026-12-06": {');
+    assert.throws(() => createServer({ dataFile: damaged }), /damaged/);
+    assert.equal(fs.readFileSync(damaged, 'utf8'), '{"2026-12-06": {');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  const receiver = await startTestReceiver({ createServer, now: () => new Date('2026-12-06T12:00:00Z') });
+  try {
+    const send = () => fetch(receiver.eventsUrl, {
+      method: 'POST',
+      body: JSON.stringify({ event: 'used_again', version: '1.1.0' }),
+    });
+    // A folder in the temp file's place makes the save fail.
+    fs.mkdirSync(`${receiver.dataFile}.tmp`);
+    assert.equal((await send()).status, 500);
+    fs.rmdirSync(`${receiver.dataFile}.tmp`);
+    assert.equal((await send()).status, 204);
+    const { counts } = await (await fetch(receiver.countsUrl)).json();
+    assert.equal(counts['2026-12-06']['1.1.0'].used_again, 1);
+  } finally {
+    await receiver.close();
+  }
 });

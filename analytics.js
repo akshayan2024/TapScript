@@ -50,13 +50,13 @@
 
   async function setOptIn(enabled, options = {}) {
     const storage = getStorage(options.storage);
-    if (!storage) return;
-    if (enabled === true) {
-      await storage.set({ [STORAGE_KEYS.enabled]: true });
-    } else {
-      await storage.set({ [STORAGE_KEYS.enabled]: false });
-      await storage.remove([STORAGE_KEYS.firstSuccessDate, STORAGE_KEYS.usedAgainSent]);
-    }
+    if (!storage) throw new Error('Extension storage is unavailable');
+    // Clear history either way, so opting in always starts fresh. Both calls are
+    // issued together so closing the options page can't leave history behind.
+    await Promise.all([
+      storage.set({ [STORAGE_KEYS.enabled]: enabled === true }),
+      storage.remove([STORAGE_KEYS.firstSuccessDate, STORAGE_KEYS.usedAgainSent]),
+    ]);
   }
 
   async function sendEvent(eventName, options = {}) {
@@ -115,6 +115,8 @@
 
       if (!firstDate) {
         await storage.set({ [STORAGE_KEYS.firstSuccessDate]: today });
+        // If the user opted out just before that write, don't leave the date behind.
+        if (!(await isOptedIn(options))) await storage.remove(STORAGE_KEYS.firstSuccessDate);
         return { openedSent, usedAgainSent: false };
       }
 

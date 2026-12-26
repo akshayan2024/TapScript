@@ -2,6 +2,7 @@
   const analytics = globalThis.TapScriptAnalytics;
   const BUTTON_ID = 'tapscript-copy-button';
   const LABEL_IDLE = 'Copy transcript';
+  const WATCH_PAGE = 'ytd-watch-flexy:not([hidden])';
   const WATCH_ANCHOR = 'ytd-watch-metadata #top-level-buttons-computed';
   const TRANSCRIPT_BUTTON = 'ytd-video-description-transcript-section-renderer button';
   const EXPANDED_PANEL =
@@ -15,7 +16,8 @@
 
   let busy = false;
   let resetTimer = null;
-  let staleSegment = null;
+  const staleSegments = new WeakSet();
+  let navigations = 0;
   let cached = { videoId: null, text: null };
   let labelledVideoId = null;
   let rowMissingSince = null;
@@ -49,6 +51,10 @@
     if (!response.ok) return { status: 'error', text: null };
 
     const player = await response.json();
+    // Never accept captions for a video other than the one asked for.
+    const returnedId = player?.videoDetails?.videoId;
+    if (returnedId && returnedId !== videoId) return { status: 'error', text: null };
+
     const track = pickTrack(player?.captions?.playerCaptionsTracklistRenderer);
     if (!track) {
       const playability = player?.playabilityStatus?.status;
@@ -61,7 +67,8 @@
     const captions = await fetch(`${track.baseUrl}&fmt=srv3`, { credentials: 'omit' });
     if (!captions.ok) return { status: 'error', text: null };
     const text = parseCaptions(await captions.text());
-    return text ? { status: 'ok', text } : { status: 'unavailable', text: null };
+    // A listed track that comes back empty is a failure, not a video without captions.
+    return text ? { status: 'ok', text } : { status: 'error', text: null };
   }
 
   // Prefer captions in the language being spoken over translations. A single
@@ -92,40 +99,60 @@
 
   // Let YouTube load its own transcript panel and read it. This also covers videos
   // the signed-out Android request can't see, such as age-restricted ones.
-  async function fetchFromPanel() {
-    const openButton = document.querySelector(TRANSCRIPT_BUTTON);
+  async function fetchFromPanel(videoId) {
+    const page = watchPageFor(videoId);
+    const openButton = page?.querySelector(TRANSCRIPT_BUTTON);
     if (!openButton) return { status: 'no_button', text: null };
+    const startedAt = navigations;
 
     const alreadyOpen = expandedPanels();
     if (!alreadyOpen.some((panel) => panel.querySelector(PANEL_SEGMENT))) openButton.click();
 
-    const segments = await waitForSegments();
+    const segments = await waitForSegments(page);
     const text = segments && joinLines(segments.map(segmentText));
 
     // YouTube has more than one transcript panel, so close whichever this opened.
     for (const panel of expandedPanels()) {
       if (!alreadyOpen.includes(panel)) panel.querySelector('#visibility-button button')?.click();
     }
+    // The panel may have been refilled for another video while we waited.
+    if (navigations !== startedAt || watchPageFor(videoId) !== page) {
+      return { status: 'navigated', text: null };
+    }
     if (!segments) return { status: 'timeout', text: null };
     return text ? { status: 'ok', text } : { status: 'empty', text: null };
+  }
+
+  // The URL changes a second or two before YouTube replaces the page content, and
+  // the last watch page stays in the document, hidden, on Shorts. Only trust the
+  // page once it says it is showing this video.
+  function watchPageFor(videoId) {
+    const page = document.querySelector(WATCH_PAGE);
+    return page?.getAttribute('video-id') === videoId ? page : null;
   }
 
   function expandedPanels() {
     return [...document.querySelectorAll(EXPANDED_PANEL)];
   }
 
-  async function waitForSegments() {
+  async function waitForSegments(page) {
     const deadline = Date.now() + PANEL_TIMEOUT_MS;
     let lastCount = 0;
     while (Date.now() < deadline) {
-      const segments = [...document.querySelectorAll(PANEL_SEGMENT)];
-      const fresh = segments.length > 0 && segments[0] !== staleSegment;
+      const segments = [...page.querySelectorAll(PANEL_SEGMENT)].filter(
+        (segment) => !staleSegments.has(segment)
+      );
       // Segments can render in batches, so wait until the count settles.
-      if (fresh && segments.length === lastCount) return segments;
-      lastCount = fresh ? segments.length : 0;
+      if (segments.length > 0 && segments.length === lastCount) return segments;
+      lastCount = segments.length;
       await sleep(300);
     }
     return null;
+  }
+
+  // Rows left over from the previous video must never be read as this one's.
+  function markSegmentsStale() {
+    for (const segment of document.querySelectorAll(PANEL_SEGMENT)) staleSegments.add(segment);
   }
 
   function segmentText(segment) {
@@ -147,7 +174,7 @@
 
     let panel;
     try {
-      panel = await fetchFromPanel();
+      panel = await fetchFromPanel(videoId);
     } catch (error) {
       console.debug('[TapScript] Transcript panel read failed', error);
       panel = { status: 'error', text: null };
@@ -312,9 +339,14 @@
   // YouTube navigates without reloading the page and rebuilds parts of it as it
   // goes, so the navigation events alone can't keep the button in place.
   window.addEventListener('yt-navigate-start', () => {
-    staleSegment = document.querySelector(PANEL_SEGMENT);
+    navigations += 1;
+    markSegmentsStale();
   });
-  window.addEventListener('yt-navigate-finish', syncButton);
+  // This fires before the old content is replaced, so it catches late arrivals.
+  window.addEventListener('yt-navigate-finish', () => {
+    markSegmentsStale();
+    syncButton();
+  });
   setInterval(syncButton, 1000);
   syncButton();
 })();

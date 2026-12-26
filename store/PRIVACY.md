@@ -1,6 +1,6 @@
 # TapScript privacy policy
 
-Last updated: December 6, 2026
+Last updated: December 26, 2026
 
 TapScript is a Chrome extension that copies the transcript of a YouTube video to your clipboard.
 
@@ -29,7 +29,7 @@ If you turn **Share usage statistics** off, TapScript immediately stops sending 
 ## What happens when you click the button
 
 1. TapScript briefly opens YouTube's own transcript panel on the page and reads the text. This happens within your normal YouTube session, and TapScript never sees your password.
-2. If that doesn't work, TapScript sends the ID of the video you're watching to YouTube and downloads that video's captions from YouTube. These requests go directly from your browser to YouTube and don't include your YouTube login cookies.
+2. On Shorts, just after you switch videos, or if that doesn't work, TapScript sends the ID of the video you're watching to YouTube and downloads that video's captions from YouTube. These requests go directly from your browser to YouTube and don't include your YouTube login cookies.
 3. The transcript is written to your clipboard. It stays in the page's memory until the page is closed or reloaded, and TapScript doesn't save it anywhere else.
 4. Only if you have opted into **Share usage statistics**, TapScript sends the fixed event name and extension version (without cookies or referrer headers) to the analytics receiver.
 

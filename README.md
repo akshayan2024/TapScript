@@ -21,7 +21,7 @@ A Chrome extension that adds a **Copy transcript** button to YouTube videos. Cli
 ## How it gets the transcript
 
 1. It opens YouTube's own transcript panel, reads it, and closes it again. If you already had the panel open, it stays open. The panel chooses the language, so on videos with several caption languages you may get a translation.
-2. If the panel isn't available or doesn't load within 3 seconds (always the case on Shorts), it requests the caption track using YouTube's Android client. This route picks captions in the language being spoken, preferring human-written ones over auto-generated ones.
+2. On Shorts, just after you switch videos, or if the panel isn't available or doesn't load within 3 seconds, it requests the caption track using YouTube's Android client. This route picks captions in the language being spoken, preferring human-written ones over auto-generated ones.
 
 Videos with no captions show "No transcript available", and your clipboard is left alone. If fetching takes too long for Chrome to allow a clipboard write from your click, the button says "Click again to copy", and a second click copies straight away.
 

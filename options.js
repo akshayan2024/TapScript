@@ -26,6 +26,10 @@
     try {
       await analytics.setOptIn(toggle.checked);
       showStatus(toggle.checked ? 'Usage statistics enabled.' : 'Usage statistics disabled.');
+    } catch {
+      // Show what is really stored, never a choice that wasn't saved.
+      toggle.checked = await analytics.isOptedIn();
+      showStatus('Couldn’t save your choice. Please try again.');
     } finally {
       toggle.disabled = false;
     }
