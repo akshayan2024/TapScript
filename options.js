@@ -1,5 +1,5 @@
 (() => {
-  const analytics = globalThis.YouScriptAnalytics;
+  const analytics = globalThis.TapScriptAnalytics;
   const toggle = document.getElementById('analytics-toggle');
   const status = document.getElementById('status');
   let statusTimer = null;

@@ -1,6 +1,6 @@
 (() => {
-  const analytics = globalThis.YouScriptAnalytics;
-  const BUTTON_ID = 'youscript-copy-button';
+  const analytics = globalThis.TapScriptAnalytics;
+  const BUTTON_ID = 'tapscript-copy-button';
   const LABEL_IDLE = 'Copy transcript';
   const WATCH_ANCHOR = 'ytd-watch-metadata #top-level-buttons-computed';
   const TRANSCRIPT_BUTTON = 'ytd-video-description-transcript-section-renderer button';
@@ -297,10 +297,10 @@
     const button = existing ?? createButton();
     if (anchor) {
       if (button.parentElement !== anchor) anchor.append(button);
-      button.classList.remove('youscript-floating');
+      button.classList.remove('tapscript-floating');
     } else if (button.parentElement !== document.body) {
       document.body.append(button);
-      button.classList.add('youscript-floating');
+      button.classList.add('tapscript-floating');
     }
 
     if (labelledVideoId !== videoId) {

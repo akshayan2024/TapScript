@@ -1,14 +1,19 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 
 const analytics = require('../analytics.js');
-const { createServer } = require('../analytics-server/server.js');
 
 const ROOT = path.resolve(__dirname, '..');
+
+// The real receiver is git-ignored, so it is missing on a fresh clone. Only the
+// test that covers the receiver itself uses it; the rest use the stub below.
+const RECEIVER_PATH = path.join(ROOT, 'analytics-server', 'server.js');
+const HAS_RECEIVER = fs.existsSync(RECEIVER_PATH);
 
 function createMockStorage(initial = {}) {
   const store = new Map(Object.entries(initial));
@@ -39,8 +44,29 @@ function createMockStorage(initial = {}) {
   };
 }
 
-function startTestReceiver(options = {}) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'youscript-test-'));
+// Counts events in the same shape as the real receiver, without validating them.
+function createStubServer({ now = () => new Date() } = {}) {
+  const counts = {};
+  return http.createServer(async (req, res) => {
+    if (req.method === 'GET' && req.url === '/counts') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ counts }));
+      return;
+    }
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const { event, version } = JSON.parse(body);
+    const day = now().toISOString().slice(0, 10);
+    counts[day] ??= {};
+    counts[day][version] ??= {};
+    counts[day][version][event] = (counts[day][version][event] ?? 0) + 1;
+    res.writeHead(204);
+    res.end();
+  });
+}
+
+function startTestReceiver({ createServer = createStubServer, ...options } = {}) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tapscript-test-'));
   const dataFile = path.join(tmpDir, 'counts.json');
   const server = createServer({ dataFile, ...options });
   return new Promise((resolve) => {
@@ -157,7 +183,7 @@ function createContentScriptHarness({
       if (selector === 'ytd-video-description-transcript-section-renderer button') {
         return panelMode === 'no_button' ? null : openBtn;
       }
-      if (selector === '#youscript-copy-button span') {
+      if (selector === '#tapscript-copy-button span') {
         return buttonEl ? buttonEl.children[1] : null;
       }
       return null;
@@ -235,7 +261,7 @@ function createContentScriptHarness({
       }
     },
     fetch: pageFetch ?? (async () => ({ ok: false, status: 500 })),
-    YouScriptAnalytics: wrappedAnalytics,
+    TapScriptAnalytics: wrappedAnalytics,
   };
   sandbox.globalThis = sandbox;
 
@@ -339,7 +365,7 @@ test('3. Options page has required label, exact copy, and updates storage on tog
       },
     },
     chrome: { storage: { local: storage } },
-    YouScriptAnalytics: {
+    TapScriptAnalytics: {
       ...analytics,
       isOptedIn: () => analytics.isOptedIn({ storage }),
       setOptIn: (val) => analytics.setOptIn(val, { storage }),
@@ -597,9 +623,24 @@ test('9. Unreachable analytics endpoint does not break the transcript button', a
   assert.equal(harness.getLabel(), 'Copied!');
 });
 
-test('10. Receiver rejects unknown events, extra fields, and invalid versions', async () => {
-  const receiver = await startTestReceiver();
+test('10. Receiver counts valid events and rejects unknown events, extra fields, and invalid versions', {
+  skip: HAS_RECEIVER ? false : 'analytics-server/ is not in this checkout',
+}, async () => {
+  const { createServer } = require(RECEIVER_PATH);
+  const receiver = await startTestReceiver({
+    createServer,
+    now: () => new Date('2026-12-06T12:00:00Z'),
+  });
   try {
+    for (let i = 0; i < 2; i += 1) {
+      const res = await fetch(receiver.eventsUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ event: 'button_clicked', version: '1.1.0' }),
+      });
+      assert.equal(res.status, 204);
+    }
+
     const badPayloads = [
       { event: 'unknown_event', version: '1.1.0' },
       { event: 'button_clicked', version: '1.1.0', videoId: 'secret123' },
@@ -617,10 +658,82 @@ test('10. Receiver rejects unknown events, extra fields, and invalid versions', 
       assert.equal(res.status, 400, `Expected 400 for ${JSON.stringify(payload)}`);
     }
 
+    const { counts } = await (await fetch(receiver.countsUrl)).json();
+    assert.deepEqual(counts, { '2026-12-06': { '1.1.0': { button_clicked: 2 } } });
+
     const preflight = await fetch(receiver.eventsUrl, { method: 'OPTIONS' });
     assert.equal(preflight.status, 204);
     assert.ok(preflight.headers.get('access-control-allow-origin'));
   } finally {
     await receiver.close();
   }
+});
+
+test('11. used_again is retried until it is delivered, then never sent again', async () => {
+  const storage = createMockStorage();
+  await analytics.setOptIn(true, { storage });
+
+  const sent = [];
+  let online = false;
+  const fakeFetch = async (_url, init) => {
+    if (!online) throw new Error('offline');
+    sent.push(JSON.parse(init.body).event);
+    return { ok: true };
+  };
+  const open = (day, endpoint = 'https://example.test/events') =>
+    analytics.recordTranscriptOpened({
+      storage,
+      endpoint,
+      fetch: fakeFetch,
+      version: '1.1.0',
+      now: new Date(2026, 11, day, 10, 0, 0),
+    });
+
+  await open(6);
+  // No endpoint configured, then an endpoint that can't be reached.
+  assert.equal((await open(7, '')).usedAgainSent, false);
+  assert.equal((await open(8)).usedAgainSent, false);
+  assert.equal(storage._store.has('analyticsUsedAgainSent'), false);
+
+  online = true;
+  assert.equal((await open(9)).usedAgainSent, true);
+  assert.equal((await open(10)).usedAgainSent, false);
+  assert.equal(sent.filter((event) => event === 'used_again').length, 1);
+});
+
+test('12. used_again is not sent twice while the first request is in flight', async () => {
+  const storage = createMockStorage({
+    analyticsEnabled: true,
+    analyticsFirstSuccessDate: '2026-12-06',
+  });
+
+  let usedAgainRequests = 0;
+  let startRequest;
+  let finishRequest;
+  const requestStarted = new Promise((resolve) => { startRequest = resolve; });
+  const requestFinished = new Promise((resolve) => { finishRequest = resolve; });
+  const slowFetch = async (_url, init) => {
+    if (JSON.parse(init.body).event === 'used_again') {
+      usedAgainRequests += 1;
+      startRequest();
+      await requestFinished;
+    }
+    return { ok: true };
+  };
+  const options = {
+    storage,
+    endpoint: 'https://example.test/events',
+    fetch: slowFetch,
+    version: '1.1.0',
+    now: new Date(2026, 11, 7, 10, 0, 0),
+  };
+
+  const first = analytics.recordTranscriptOpened(options);
+  await requestStarted;
+  const second = await analytics.recordTranscriptOpened(options);
+  finishRequest();
+
+  assert.equal(second.usedAgainSent, false);
+  assert.equal((await first).usedAgainSent, true);
+  assert.equal(usedAgainRequests, 1);
 });

@@ -119,8 +119,11 @@
       }
 
       if (!alreadySent && today > firstDate) {
+        // Mark it before sending so an overlapping click can't send it twice, and
+        // unmark it if it wasn't delivered so the next transcript tries again.
         await storage.set({ [STORAGE_KEYS.usedAgainSent]: true });
         const usedAgainSent = await sendEvent('used_again', options);
+        if (!usedAgainSent) await storage.remove(STORAGE_KEYS.usedAgainSent);
         return { openedSent, usedAgainSent };
       }
 
@@ -141,7 +144,7 @@
     recordTranscriptOpened,
   });
 
-  globalThis.YouScriptAnalytics = api;
+  globalThis.TapScriptAnalytics = api;
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;
   }
